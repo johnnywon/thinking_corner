@@ -41,9 +41,12 @@ export function describePart(part, labels = DEFAULT_LABELS) {
   return null;
 }
 
-// `status` is useChat's 'submitted' | 'streaming' | 'ready' | 'error'.
-// Returns { status, busy, tone }; tone is "error" for a failed or denied tool
-// call and for a failed request.
+/**
+ * @param {readonly { role: string, parts: readonly { type: string, state?: string, toolName?: string, title?: string }[] }[]} messages
+ * @param {"submitted" | "streaming" | "ready" | "error"} status
+ * @param {Partial<typeof DEFAULT_LABELS>} [customLabels]
+ * @returns {{ status: string, busy: boolean, tone: "default" | "error" }}
+ */
 export function statusFromChat(messages, status, customLabels) {
   const labels = { ...DEFAULT_LABELS, ...customLabels };
   if (status === "error") return { status: labels.error, busy: false, tone: "error" };

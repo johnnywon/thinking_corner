@@ -2,6 +2,35 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
 
+/** @typedef {{ status: string, busy: boolean, tone: "default" | "error" }} CornerState */
+
+/**
+ * @typedef {object} ThinkingCornerProps
+ * @property {string} [status]
+ * @property {boolean} [busy]
+ * @property {string | (() => string | Promise<string>)} [source]
+ * @property {number} [interval]
+ * @property {"bottom-right" | "bottom-left" | "top-right" | "top-left"} [position]
+ * @property {"dark" | "light"} [theme]
+ * @property {number} [maxWidth]
+ * @property {Partial<typeof DEFAULT_TIMING>} [timing]
+ * @property {(event: import("react").MouseEvent<HTMLDivElement> | import("react").KeyboardEvent<HTMLDivElement>) => void} [onClick]
+ * @property {string} [actionLabel]
+ * @property {CornerState["tone"]} [tone]
+ * @property {string} [prefix]
+ * @property {boolean} [timer]
+ * @property {number | null} [startedAt]
+ * @property {number | null} [endedAt]
+ */
+
+/**
+ * @typedef {object} CornerJob
+ * @property {number} id
+ * @property {(status: string) => void} update
+ * @property {(status?: string) => void} done
+ * @property {(status?: string) => void} fail
+ */
+
 // Three ways to drive it:
 //  - controlled: pass `status` (and `busy`) and the corner types each new line.
 //  - provider:   wrap the app in <ThinkingCornerProvider> and start jobs from
@@ -133,13 +162,19 @@ function useRunClock(busy) {
 // Drive the corner from code: push() a new line while work runs, done() or
 // fail() when it ends. Spread `props` onto <ThinkingCorner />.
 export function useThinkingCorner(initial = "") {
-  const [state, setState] = useState({ status: initial, busy: false, tone: "default" });
-  const push = useCallback((status) => setState({ status, busy: true, tone: "default" }), []);
+  const [state, setState] = useState(/** @type {CornerState} */ ({ status: initial, busy: false, tone: "default" }));
+  const push = useCallback(
+    /** @param {string} status */
+    (status) => setState({ status, busy: true, tone: "default" }),
+    [],
+  );
   const done = useCallback(
+    /** @param {string} [status] */
     (status) => setState((s) => ({ status: status ?? s.status, busy: false, tone: "default" })),
     [],
   );
   const fail = useCallback(
+    /** @param {string} [status] */
     (status) => setState((s) => ({ status: status ?? s.status, busy: false, tone: "error" })),
     [],
   );
@@ -147,6 +182,7 @@ export function useThinkingCorner(initial = "") {
   return { ...state, push, done, fail, reset, props: state };
 }
 
+/** @type {import("react").Context<{ start: (status?: string) => CornerJob } | null>} */
 const CornerContext = createContext(null);
 
 const latest = (jobs) => jobs.reduce((a, b) => (b.updatedAt >= a.updatedAt ? b : a));
@@ -155,6 +191,10 @@ const latest = (jobs) => jobs.reduce((a, b) => (b.updatedAt >= a.updatedAt ? b :
 // useCorner().start(); the corner shows the most recently updated running job,
 // [n] when more than one is running, and that job's elapsed time. When all
 // jobs have ended it shows the last failure, or else the last job to end.
+/**
+ * @param {Omit<ThinkingCornerProps, "status" | "busy" | "tone" | "prefix" | "timer" | "startedAt" | "endedAt">
+ *   & { children?: import("react").ReactNode }} props
+ */
 export function ThinkingCornerProvider({ children, ...cornerProps }) {
   const [jobs, setJobs] = useState([]);
   const nextId = useRef(0);
@@ -167,18 +207,22 @@ export function ThinkingCornerProvider({ children, ...cornerProps }) {
       ...js.filter((j) => j.busy),
       { id, status, busy: true, tone: "default", startedAt: now, endedAt: null, updatedAt: now },
     ]);
-    const change = (fields) =>
+    const change = (fields) => {
+      const updatedAt = Date.now();
       setJobs((js) =>
-        js.map((j) => (j.id === id && j.busy ? { ...j, ...fields, updatedAt: Date.now() } : j)),
+        js.map((j) => (j.id === id && j.busy ? { ...j, ...fields, updatedAt } : j)),
       );
-    const finish = (status, tone) =>
+    };
+    const finish = (status, tone) => {
+      const endedAt = Date.now();
       setJobs((js) =>
         js.map((j) =>
           j.id === id && j.busy
-            ? { ...j, status: status ?? j.status, tone, busy: false, endedAt: Date.now(), updatedAt: Date.now() }
+            ? { ...j, status: status ?? j.status, tone, busy: false, endedAt, updatedAt: endedAt }
             : j,
         ),
       );
+    };
     return {
       id,
       update: (status) => change({ status }),
@@ -222,6 +266,7 @@ export function useCorner() {
   return ctx;
 }
 
+/** @param {ThinkingCornerProps} props */
 export default function ThinkingCorner({
   status,
   busy = false,
@@ -244,7 +289,7 @@ export default function ThinkingCorner({
   const clock = useRunClock(controlled && busy);
   const runStart = startedAt ?? (timer ? clock.start : null);
   const runEnd = startedAt != null ? endedAt : clock.end;
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(null);
   const [line, setLine] = useState(""); // the full line being shown
   const [typed, setTyped] = useState("");
   const [phase, setPhase] = useState("idle"); // idle | exiting | typing
@@ -369,7 +414,7 @@ export default function ThinkingCorner({
     return () => clearInterval(id);
   }, [runStart, runEnd]);
 
-  const elapsed = runStart != null ? formatElapsed(Math.max(0, (runEnd ?? now) - runStart)) : "";
+  const elapsed = runStart != null ? formatElapsed(Math.max(0, (runEnd ?? now ?? runStart) - runStart)) : "";
   // prefix and elapsed sit outside the typed text, each with a 1ch gap. elapsed
   // reserves 3ch so going from 9s to 10s doesn't squeeze the text.
   const metaCh = (prefix ? prefix.length + 1 : 0) + (elapsed ? Math.max(elapsed.length, 3) + 1 : 0);
