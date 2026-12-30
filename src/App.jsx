@@ -25,7 +25,7 @@ function useReplay(run) {
 
 const SHADCN = "npx shadcn@latest add https://johnnywon.github.io/thinking_corner/r/thinking-corner.json";
 const RELEASE =
-  "npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.2.0/thinking-corner-0.2.0.tgz";
+  "npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.2.1/thinking-corner-0.2.1.tgz";
 
 // Simulated background jobs: [line, ms] steps, then a final done or fail line.
 const JOBS = {
