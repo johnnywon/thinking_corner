@@ -21,7 +21,7 @@ npx shadcn@latest add https://johnnywon.github.io/thinking_corner/r/thinking-cor
 Or install the package from the GitHub release:
 
 ```bash
-npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.2.1/thinking-corner-0.2.1.tgz
+npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.3.0/thinking-corner-0.3.0.tgz
 ```
 
 The package is not on the npm registry yet. The release tarball installs as
@@ -89,6 +89,28 @@ function ExportButton() {
 The corner stays visible while the user moves around the app. When several
 jobs run at once it shows the count, for example `[2] Writing CSV… 4s`.
 
+### Glass, actions, and job history
+
+These options require 0.3.0.
+
+```jsx
+<ThinkingCornerProvider theme="glass" position="bottom-left" showQueue>
+  {children}
+</ThinkingCornerProvider>
+```
+
+`showQueue` adds a **Jobs** button when the provider has a running job or a job
+that finished today. Jobs use the browser's local date and stay in memory
+until the provider unmounts. The queue retains running jobs across midnight.
+
+```js
+job.done("Export ready", { label: "Download CSV", onClick: downloadCsv });
+job.fail("Export failed", { label: "Retry", onClick: restartExport });
+```
+
+Each action disables while its callback runs. It stays disabled after success
+and becomes available again if the callback throws or rejects.
+
 ## When to use it
 
 Use thinking-corner for one line of status that stays on screen across the
@@ -120,21 +142,23 @@ together.
 | `endedAt`     | —                | End time in ms. Leave it out while the run is going.           |
 | `prefix`      | —                | Short text before the line, not typed. The provider uses it for `[2]`. |
 | `position`    | `"bottom-right"` | `bottom-right`, `bottom-left`, `top-right` or `top-left`.      |
-| `theme`       | `"dark"`         | `dark` or `light`.                                             |
+| `theme`       | `"dark"`         | `dark`, `light`, or `glass`.                                   |
 | `maxWidth`    | `420`            | Max width in px. Longer lines end in an ellipsis.              |
 | `timing`      | see below        | Partial object that overrides the motion timing.               |
 | `onClick`     | —                | Click handler. Makes the bar a button.                         |
 | `actionLabel` | `"Show another"` | Accessible name and tooltip when the bar is clickable.         |
+| `action`      | —                | `{ label, onClick }` for a settled controlled status.          |
 | `source`      | —                | Source mode. See [Rotate lines from an API](#rotate-lines-from-an-api). |
 | `interval`    | `8000`           | Source mode rotation in ms. `0` turns it off.                  |
 
 `ThinkingCornerProvider` takes the same props except `status`, `busy`, `tone`,
-`timer`, `startedAt`, `endedAt` and `prefix`, which it sets itself.
+`timer`, `startedAt`, `endedAt`, `prefix`, and `action`, which it sets itself.
+It also accepts `showQueue`, which defaults to `false`.
 
 ### Provider jobs
 
-`useCorner().start(text)` returns a job with `update(text)`, `done(text?)` and
-`fail(text?)`. The corner shows the running job that changed most recently,
+`useCorner().start(text)` returns a job with `update(text)`, `done(text?, action?)`,
+and `fail(text?, action?)`. The corner shows the running job that changed most recently,
 with its elapsed time. When every job has ended, it shows the last failed job's
 line if any failed, so an error isn't covered by a later success. Otherwise it
 shows the last job to end. `useCorner()` throws if there is no provider above
@@ -216,7 +240,7 @@ component. It renders on the server and starts animating after hydration.
 
 ## For AI coding agents
 
-Install with `npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.2.1/thinking-corner-0.2.1.tgz` (the package is not on the npm registry yet), or with `npx shadcn@latest add https://johnnywon.github.io/thinking_corner/r/thinking-corner.json`. Default export `ThinkingCorner`;
+Install with `npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.3.0/thinking-corner-0.3.0.tgz` (the package is not on the npm registry yet), or with `npx shadcn@latest add https://johnnywon.github.io/thinking_corner/r/thinking-corner.json`. Default export `ThinkingCorner`;
 named exports `ThinkingCornerProvider`, `useCorner`, `useThinkingCorner`,
 `formatElapsed`, `DEFAULT_TIMING`. `statusFromChat` is in
 `thinking-corner/ai-sdk`. Types are included. A plain-text summary is at

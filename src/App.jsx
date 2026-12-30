@@ -25,14 +25,14 @@ function useReplay(run) {
 
 const SHADCN = "npx shadcn@latest add https://johnnywon.github.io/thinking_corner/r/thinking-corner.json";
 const RELEASE =
-  "npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.2.1/thinking-corner-0.2.1.tgz";
+  "npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.3.0/thinking-corner-0.3.0.tgz";
 
 // Simulated background jobs: [line, ms] steps, then a final done or fail line.
 const JOBS = {
   export: {
     label: "Start export",
     steps: [["Collecting rows…", 1800], ["Writing CSV…", 2200]],
-    end: ["done", "Export ready."],
+    end: ["done", "Export ready.", "Show CSV"],
   },
   sync: {
     label: "Start sync",
@@ -42,23 +42,31 @@ const JOBS = {
   upload: {
     label: "Start failing upload",
     steps: [["Uploading report.pdf…", 2500]],
-    end: ["fail", "Upload failed: file too large."],
+    end: ["fail", "Upload failed.", "Retry"],
   },
 };
 
 function JobsPanel() {
   const corner = useCorner();
   const timers = useRef([]);
+  const [showExport, setShowExport] = useState(false);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
   const run = ({ steps, end }) => {
     const job = corner.start(steps[0][0]);
+    const [outcome, message, label] = end;
+    const action = label && {
+      label,
+      onClick: outcome === "fail"
+        ? () => run({ steps, end: ["done", "Upload ready."] })
+        : () => setShowExport(true),
+    };
     let at = 0;
     steps.forEach(([, ms], i) => {
       at += ms;
       const next = steps[i + 1];
       timers.current.push(
-        setTimeout(() => (next ? job.update(next[0]) : job[end[0]](end[1])), at),
+        setTimeout(() => (next ? job.update(next[0]) : job[outcome](message, action)), at),
       );
     });
   };
@@ -76,6 +84,7 @@ function JobsPanel() {
           </button>
         ))}
       </div>
+      {showExport && <pre>{"id,status\n1,complete"}</pre>}
     </div>
   );
 }
@@ -126,6 +135,7 @@ export default function App() {
             <select value={theme} onChange={(e) => setTheme(e.target.value)}>
               <option>dark</option>
               <option>light</option>
+              <option>glass</option>
             </select>
           </label>
         </div>
@@ -155,7 +165,7 @@ export default function App() {
             </button>
           </div>
         ) : mode === "jobs" ? (
-          <ThinkingCornerProvider position={position} theme={theme}>
+          <ThinkingCornerProvider position={position} theme={theme} showQueue>
             <JobsPanel />
           </ThinkingCornerProvider>
         ) : (
