@@ -2,7 +2,7 @@
 
 > A React component that shows one line of status in a corner of the page: what an AI agent or background job is doing, with a spinner while busy and the elapsed time. MIT. Peer dependency: react >= 18. No other dependencies. Types included.
 
-Install: `npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.2.1/thinking-corner-0.2.1.tgz` (not on the npm registry yet; the tarball installs as `thinking-corner`)
+Install: `npm install https://github.com/johnnywon/thinking_corner/releases/download/v0.3.0/thinking-corner-0.3.0.tgz` (not on the npm registry yet; the tarball installs as `thinking-corner`)
 Or with shadcn: `npx shadcn@latest add https://johnnywon.github.io/thinking_corner/r/thinking-corner.json`
 
 ## Exports
@@ -33,9 +33,11 @@ job.done("Export ready."); // or job.fail("Export failed.")
 
 Always end a job with done() or fail(), or the spinner keeps running. Several jobs can run at once; the corner shows "[n]" and the latest running job.
 
+In 0.3.0, `theme="glass"` enables the inset glass theme. Opt into `showQueue` on the provider to list running jobs and jobs finished today in local time. The queue is kept in memory for the provider's mounted lifetime. Both `job.done(text?, action?)` and `job.fail(text?, action?)` take an optional `{ label, onClick }` button. Actions run once on success and re-enable on failure.
+
 ## Controlled props
 
-`status`, `busy`, `tone` ("default" | "error"), `timer`, `startedAt`, `endedAt`, `prefix`, `position` ("bottom-right" | "bottom-left" | "top-right" | "top-left"), `theme` ("dark" | "light"), `maxWidth`, `timing`, `onClick`, `actionLabel`. Source mode: `source` (URL or async function), `interval`.
+`status`, `busy`, `tone` ("default" | "error"), `timer`, `startedAt`, `endedAt`, `prefix`, `position` ("bottom-right" | "bottom-left" | "top-right" | "top-left"), `theme` ("dark" | "light" | "glass"), `maxWidth`, `timing`, `onClick`, `actionLabel`, `action`. Source mode: `source` (URL or async function), `interval`.
 
 ## Docs
 

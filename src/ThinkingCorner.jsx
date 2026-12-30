@@ -1,8 +1,13 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext, useId } from "react";
 
-/** @typedef {{ status: string, busy: boolean, tone: "default" | "error" }} CornerState */
+/**
+ * @typedef {{ label: string, onClick: () => void | Promise<void> }} CornerAction
+ * @typedef {CornerAction & { used?: boolean }} JobAction
+ * @typedef {{ status: string, busy: boolean, tone: "default" | "error", action?: CornerAction }} CornerState
+ * @typedef {CornerState & { id: number, current: boolean, startedAt: number, endedAt: number | null, updatedAt: number, action?: JobAction }} JobEntry
+ */
 
 /**
  * @typedef {object} ThinkingCornerProps
@@ -11,7 +16,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, createContext, useCo
  * @property {string | (() => string | Promise<string>)} [source]
  * @property {number} [interval]
  * @property {"bottom-right" | "bottom-left" | "top-right" | "top-left"} [position]
- * @property {"dark" | "light"} [theme]
+ * @property {"dark" | "light" | "glass"} [theme]
  * @property {number} [maxWidth]
  * @property {Partial<typeof DEFAULT_TIMING>} [timing]
  * @property {(event: import("react").MouseEvent<HTMLDivElement> | import("react").KeyboardEvent<HTMLDivElement>) => void} [onClick]
@@ -21,14 +26,15 @@ import { useState, useEffect, useRef, useCallback, useMemo, createContext, useCo
  * @property {boolean} [timer]
  * @property {number | null} [startedAt]
  * @property {number | null} [endedAt]
+ * @property {CornerAction} [action]
  */
 
 /**
  * @typedef {object} CornerJob
  * @property {number} id
  * @property {(status: string) => void} update
- * @property {(status?: string) => void} done
- * @property {(status?: string) => void} fail
+ * @property {(status?: string, action?: CornerAction) => void} done
+ * @property {(status?: string, action?: CornerAction) => void} fail
  */
 
 // Three ways to drive it:
@@ -79,14 +85,23 @@ const THEMES = {
     "--tc-border-hover": "rgba(0,0,0,.2)",
     "--tc-error": "#dc2626",
   },
+  glass: {
+    "--tc-bg": "rgba(24,26,34,.88)",
+    "--tc-bg-hover": "rgba(40,43,54,.94)",
+    "--tc-fg": "#f4f5fa",
+    "--tc-muted": "#bfc4d2",
+    "--tc-border": "rgba(240,244,255,.22)",
+    "--tc-border-hover": "rgba(240,244,255,.4)",
+    "--tc-error": "#ffaaa7",
+  },
 };
 
 // edges the bar sits flush against lose their border; --tc-dy is where it rises from
 const CORNERS = {
-  "bottom-right": { right: 0, bottom: 0, borderRight: "none", borderBottom: "none", "--tc-dy": "120%" },
-  "bottom-left": { left: 0, bottom: 0, borderLeft: "none", borderBottom: "none", "--tc-dy": "120%" },
-  "top-right": { right: 0, top: 0, borderRight: "none", borderTop: "none", "--tc-dy": "-120%" },
-  "top-left": { left: 0, top: 0, borderLeft: "none", borderTop: "none", "--tc-dy": "-120%" },
+  "bottom-right": { right: 0, bottom: 0, "--tc-dy": "120%" },
+  "bottom-left": { left: 0, bottom: 0, "--tc-dy": "120%" },
+  "top-right": { right: 0, top: 0, "--tc-dy": "-120%" },
+  "top-left": { left: 0, top: 0, "--tc-dy": "-120%" },
 };
 
 const SR_ONLY = {
@@ -169,13 +184,23 @@ export function useThinkingCorner(initial = "") {
     [],
   );
   const done = useCallback(
-    /** @param {string} [status] */
-    (status) => setState((s) => ({ status: status ?? s.status, busy: false, tone: "default" })),
+    /**
+     * @param {string} [status]
+     * @param {CornerAction} [action]
+     */
+    (status, action) => setState((s) => ({
+      status: status ?? s.status, busy: false, tone: "default", ...(action && { action }),
+    })),
     [],
   );
   const fail = useCallback(
-    /** @param {string} [status] */
-    (status) => setState((s) => ({ status: status ?? s.status, busy: false, tone: "error" })),
+    /**
+     * @param {string} [status]
+     * @param {CornerAction} [action]
+     */
+    (status, action) => setState((s) => ({
+      status: status ?? s.status, busy: false, tone: "error", ...(action && { action }),
+    })),
     [],
   );
   const reset = useCallback(() => setState({ status: "", busy: false, tone: "default" }), []);
@@ -187,38 +212,82 @@ const CornerContext = createContext(null);
 
 const latest = (jobs) => jobs.reduce((a, b) => (b.updatedAt >= a.updatedAt ? b : a));
 
+function localMidnight(time) {
+  return new Date(time).setHours(0, 0, 0, 0);
+}
+
 // One corner for the whole app. Any component can start a job with
 // useCorner().start(); the corner shows the most recently updated running job,
 // [n] when more than one is running, and that job's elapsed time. When all
 // jobs have ended it shows the last failure, or else the last job to end.
 /**
- * @param {Omit<ThinkingCornerProps, "status" | "busy" | "tone" | "prefix" | "timer" | "startedAt" | "endedAt">
- *   & { children?: import("react").ReactNode }} props
+ * @param {Omit<ThinkingCornerProps, "status" | "busy" | "tone" | "prefix" | "timer" | "startedAt" | "endedAt" | "action">
+ *   & { children?: import("react").ReactNode, showQueue?: boolean }} props
  */
-export function ThinkingCornerProvider({ children, ...cornerProps }) {
-  const [jobs, setJobs] = useState([]);
+export function ThinkingCornerProvider({ children, showQueue = false, ...cornerProps }) {
+  const [jobs, setJobs] = useState(/** @type {JobEntry[]} */ ([]));
   const nextId = useRef(0);
+
+  useEffect(() => {
+    if (!showQueue) return;
+    let timer;
+    const prune = () => {
+      const now = Date.now();
+      const cutoff = localMidnight(now);
+      setJobs((previous) => {
+        const today = previous.filter((job) => job.busy || (job.endedAt !== null && job.endedAt >= cutoff));
+        return today.length === previous.length ? previous : today;
+      });
+      const tomorrow = new Date(now).setHours(24, 0, 0, 0);
+      timer = setTimeout(prune, tomorrow - now);
+    };
+    prune();
+    return () => clearTimeout(timer);
+  }, [showQueue]);
 
   const start = useCallback((status = "") => {
     const id = ++nextId.current;
     const now = Date.now();
-    // finished jobs are only kept until the next one starts
-    setJobs((js) => [
-      ...js.filter((j) => j.busy),
-      { id, status, busy: true, tone: "default", startedAt: now, endedAt: null, updatedAt: now },
-    ]);
+    const cutoff = showQueue ? localMidnight(now) : now;
+    setJobs((previous) => {
+      // A finished job leaves the headline at the next start, even if it stays in the queue.
+      const kept = previous
+        .filter((job) => job.busy || (showQueue && job.endedAt !== null && job.endedAt >= cutoff))
+        .map((job) => job.busy || !job.current ? job : { ...job, current: false });
+      return [
+        ...kept,
+        { id, status, busy: true, tone: "default", current: true, startedAt: now, endedAt: null, updatedAt: now },
+      ];
+    });
     const change = (fields) => {
       const updatedAt = Date.now();
       setJobs((js) =>
         js.map((j) => (j.id === id && j.busy ? { ...j, ...fields, updatedAt } : j)),
       );
     };
-    const finish = (status, tone) => {
+    const finish = (status, tone, action) => {
       const endedAt = Date.now();
+      let task;
+      const markAction = (used) => setJobs((previous) => previous.map((job) => job.id === id && job.action
+        ? { ...job, action: { ...job.action, used } }
+        : job));
+      const jobAction = action && {
+        label: action.label,
+        onClick: () => {
+          if (task) return task;
+          markAction(true);
+          task = Promise.resolve().then(() => action.onClick()).catch((error) => {
+            task = null;
+            markAction(false);
+            throw error;
+          });
+          return task;
+        },
+      };
       setJobs((js) =>
         js.map((j) =>
           j.id === id && j.busy
-            ? { ...j, status: status ?? j.status, tone, busy: false, endedAt, updatedAt: endedAt }
+            ? { ...j, status: status ?? j.status, tone, busy: false, endedAt, updatedAt: endedAt, action: jobAction }
             : j,
         ),
       );
@@ -226,35 +295,44 @@ export function ThinkingCornerProvider({ children, ...cornerProps }) {
     return {
       id,
       update: (status) => change({ status }),
-      done: (status) => finish(status, "default"),
-      fail: (status) => finish(status, "error"),
+      done: (status, action) => finish(status, "default", action),
+      fail: (status, action) => finish(status, "error", action),
     };
-  }, []);
+  }, [showQueue]);
 
   const value = useMemo(() => ({ start }), [start]);
-  const running = jobs.filter((j) => j.busy);
+  const current = jobs.filter((j) => j.current);
+  const running = current.filter((j) => j.busy);
   // once all jobs end, a failure wins over a later success so it isn't hidden
-  const failed = jobs.filter((j) => j.tone === "error");
+  const failed = current.filter((j) => j.tone === "error");
   const shown = running.length
     ? latest(running)
     : failed.length
       ? latest(failed)
-      : jobs.length
-        ? latest(jobs)
+      : current.length
+        ? latest(current)
         : null;
+  const queue = showQueue
+    ? [...jobs].sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)
+    : undefined;
 
   return (
     <CornerContext.Provider value={value}>
       {children}
-      <ThinkingCorner
-        {...cornerProps}
-        status={shown?.status ?? ""}
-        busy={running.length > 0}
-        tone={shown?.tone}
-        startedAt={shown?.startedAt}
-        endedAt={shown?.endedAt}
-        prefix={running.length > 1 ? `[${running.length}]` : undefined}
-      />
+      {(!showQueue || jobs.length > 0) && (
+        <CornerView
+          {...cornerProps}
+          status={shown?.status ?? ""}
+          busy={running.length > 0}
+          tone={shown?.tone}
+          startedAt={shown?.startedAt}
+          endedAt={shown?.endedAt}
+          prefix={running.length > 1 ? `[${running.length}]` : undefined}
+          action={shown?.action}
+          actionKey={shown?.id}
+          queue={queue}
+        />
+      )}
     </CornerContext.Provider>
   );
 }
@@ -267,7 +345,39 @@ export function useCorner() {
 }
 
 /** @param {ThinkingCornerProps} props */
-export default function ThinkingCorner({
+export default function ThinkingCorner(props) {
+  return <CornerView {...props} />;
+}
+
+function ActionButton({ action, description }) {
+  const used = useRef(false);
+  const [invoked, setInvoked] = useState(false);
+  const disabled = action.used || invoked;
+  return (
+    <button
+      type="button"
+      className="tc-control tc-action"
+      aria-label={description ? `${action.label} (${description})` : undefined}
+      aria-disabled={disabled || undefined}
+      onClick={async () => {
+        if (disabled || used.current) return;
+        used.current = true;
+        setInvoked(true);
+        try {
+          await action.onClick();
+        } catch {
+          used.current = false;
+          setInvoked(false);
+        }
+      }}
+    >
+      {action.label}
+    </button>
+  );
+}
+
+/** @param {ThinkingCornerProps & { queue?: JobEntry[], action?: JobAction, actionKey?: number }} props */
+function CornerView({
   status,
   busy = false,
   source,
@@ -283,6 +393,9 @@ export default function ThinkingCorner({
   timer = false,
   startedAt,
   endedAt,
+  action,
+  actionKey,
+  queue,
 }) {
   const controlled = status !== undefined;
   const reduced = useReducedMotion();
@@ -296,6 +409,9 @@ export default function ThinkingCorner({
   const [entered, setEntered] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [frame, setFrame] = useState(0);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const queueId = useId();
+  const queueToggle = useRef(null);
   const lastRef = useRef(null);
   const typedRef = useRef("");
   typedRef.current = typed;
@@ -422,6 +538,38 @@ export default function ThinkingCorner({
   const handleClick = onClick ?? (controlled ? undefined : loadNext);
   const error = tone === "error";
   const caret = spinning ? (reduced ? "*" : SPIN[frame % SPIN.length]) : error ? "!" : ">";
+  const completedAction = controlled && !busy ? action : undefined;
+  const hasQueue = !!queue?.length;
+  const expanded = hasQueue && queueOpen;
+  const hasControls = !!completedAction || hasQueue;
+  const clickProps = handleClick ? {
+    role: "button",
+    tabIndex: 0,
+    "aria-label": actionLabel,
+    title: actionLabel,
+    onClick: handleClick,
+    onKeyDown: (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        handleClick(event);
+      }
+    },
+  } : {};
+  const statusRow = (
+    <span className="tc-row" aria-hidden="true" title={handleClick ? undefined : line}>
+      <span
+        key={spinning ? "busy" : "done"}
+        className={`tc-caret ${spinning ? "spin" : "done"} ${error ? "error" : ""}`}
+      >
+        {caret}
+      </span>
+      {prefix && <span className="tc-prefix">{prefix}</span>}
+      <span className={`tc-text ${phase === "exiting" ? "out" : phase === "typing" ? "in" : ""}`}>
+        {typed}
+      </span>
+      {elapsed && <span className="tc-elapsed">{elapsed}</span>}
+    </span>
+  );
 
   return (
     <>
@@ -433,7 +581,7 @@ export default function ThinkingCorner({
 
         .tc-shell {
           position:fixed; z-index:9999;
-          box-sizing:border-box; display:inline-flex; align-items:center;
+          box-sizing:border-box; display:inline-flex; flex-direction:column;
           padding:7px 10px;
           background:var(--tc-bg); color:var(--tc-fg);
           border:1px solid var(--tc-border);
@@ -444,11 +592,26 @@ export default function ThinkingCorner({
           animation:tc-rise .5s cubic-bezier(.16,1,.3,1) both;
           will-change:transform, opacity;
         }
+        .tc-shell:not(.tc-glass)[data-position$="right"] { border-right:0; }
+        .tc-shell:not(.tc-glass)[data-position$="left"] { border-left:0; }
+        .tc-shell:not(.tc-glass)[data-position^="top"] { border-top:0; }
+        .tc-shell:not(.tc-glass)[data-position^="bottom"] { border-bottom:0; }
+        .tc-shell.tc-glass {
+          margin:10px; border-radius:12px;
+          backdrop-filter:blur(18px) saturate(125%);
+          -webkit-backdrop-filter:blur(18px) saturate(125%);
+          box-shadow:0 10px 32px rgba(0,0,0,.32);
+        }
         .tc-shell.snap { transition:border-color .25s, background .25s; } /* width snaps per char while typing */
         .tc-shell.click { cursor:pointer; }
         .tc-shell.click:hover { border-color:var(--tc-border-hover); background:var(--tc-bg-hover); }
-        .tc-shell.click:focus-visible { outline:2px solid var(--tc-muted); outline-offset:-2px; }
+        .tc-shell.click:focus-visible, .tc-control:focus-visible, .tc-status-button:focus-visible {
+          outline:2px solid var(--tc-muted); outline-offset:-2px;
+        }
 
+        .tc-bar { display:flex; align-items:center; min-width:0; }
+        .tc-bar.tc-controls { gap:7px; }
+        .tc-status-button { display:inline-flex; min-width:0; cursor:pointer; }
         .tc-row { display:inline-flex; align-items:center; white-space:nowrap; min-width:0; }
         .tc-text { display:inline-block; white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis; }
         .tc-text.out { animation:tc-out .3s cubic-bezier(.5,0,.85,.3) both; }
@@ -463,6 +626,32 @@ export default function ThinkingCorner({
         .tc-prefix { margin-right:1ch; }
         .tc-elapsed { margin-left:1ch; min-width:3ch; text-align:right; font-variant-numeric:tabular-nums; }
 
+        .tc-control {
+          appearance:none; box-sizing:border-box; flex:none; max-width:50%; padding:3px 7px;
+          color:var(--tc-fg); background:var(--tc-bg-hover);
+          border:1px solid var(--tc-border); border-radius:6px;
+          font:inherit; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+        }
+        .tc-control:hover { border-color:var(--tc-border-hover); }
+        .tc-control[aria-disabled="true"] { color:var(--tc-muted); cursor:default; opacity:.7; }
+        .tc-queue-toggle { margin-inline-start:auto; }
+        .tc-queue {
+          box-sizing:border-box; width:320px; max-width:100%; max-height:min(18rem, 45dvh);
+          overflow:auto; overscroll-behavior:contain;
+          list-style:none; padding:4px 0 0; margin:6px 0 0;
+          border-top:1px solid var(--tc-border);
+        }
+        .tc-shell[data-position^="bottom"] .tc-queue {
+          order:-1; padding:0 0 4px; margin:0 0 6px; border-top:0; border-bottom:1px solid var(--tc-border);
+        }
+        .tc-job {
+          display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0;
+        }
+        .tc-job:has(+ .tc-job) { border-bottom:1px solid var(--tc-border); }
+        .tc-job-label { display:grid; min-width:0; overflow-wrap:anywhere; }
+        .tc-job-state { color:var(--tc-muted); font-size:.85em; }
+        .tc-job-state.error { color:var(--tc-error); }
+
         @media (prefers-reduced-motion: reduce) {
           .tc-shell, .tc-text, .tc-caret { animation:none !important; transition:none !important; }
         }
@@ -474,13 +663,14 @@ export default function ThinkingCorner({
       </span>
 
       <div
-        className={`tc-shell ${phase === "typing" ? "snap" : ""} ${handleClick ? "click" : ""}`}
+        className={`tc-shell ${phase === "typing" ? "snap" : ""} ${handleClick && !hasControls ? "click" : ""} ${theme === "glass" ? "tc-glass" : ""}`}
+        data-position={position}
         style={{
           ...THEMES[theme],
           ...CORNERS[position],
           // caret + text + prefix/elapsed in ch, plus padding, caret margin and a border
-          width: `calc(${typed.length + 1 + metaCh}ch + 28px)`,
-          maxWidth: `min(${maxWidth}px, 100vw)`,
+          width: hasControls ? "max-content" : `calc(${typed.length + 1 + metaCh}ch + 28px)`,
+          maxWidth: `min(${maxWidth}px, ${theme === "glass" ? "calc(100vw - 20px)" : "100vw"})`,
         }}
         onAnimationEnd={(e) => {
           if (e.animationName === "tc-rise") {
@@ -488,35 +678,51 @@ export default function ThinkingCorner({
             setEntered(true);
           }
         }}
-        title={handleClick ? actionLabel : line}
-        {...(handleClick
-          ? {
-              role: "button",
-              tabIndex: 0,
-              "aria-label": actionLabel,
-              onClick: handleClick,
-              onKeyDown: (e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  handleClick(e);
-                }
-              },
-            }
-          : { "aria-hidden": true })}
+        onKeyDown={expanded ? (event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            setQueueOpen(false);
+            queueToggle.current?.focus();
+          }
+        } : undefined}
+        {...(!hasControls && (handleClick ? clickProps : { "aria-hidden": true }))}
       >
-        <span className="tc-row" aria-hidden="true">
-          <span
-            key={spinning ? "busy" : "done"}
-            className={`tc-caret ${spinning ? "spin" : "done"} ${error ? "error" : ""}`}
-          >
-            {caret}
-          </span>
-          {prefix && <span className="tc-prefix">{prefix}</span>}
-          <span className={`tc-text ${phase === "exiting" ? "out" : phase === "typing" ? "in" : ""}`}>
-            {typed}
-          </span>
-          {elapsed && <span className="tc-elapsed">{elapsed}</span>}
-        </span>
+        <div className={`tc-bar ${hasControls ? "tc-controls" : ""}`}>
+          {hasControls && handleClick
+            ? <div className="tc-status-button" {...clickProps}>{statusRow}</div>
+            : statusRow}
+          {completedAction && (
+            <ActionButton key={actionKey ?? `${status}:${tone}:${completedAction.label}`} action={completedAction} />
+          )}
+          {hasQueue && (
+            <button
+              type="button"
+              ref={queueToggle}
+              className="tc-control tc-queue-toggle"
+              aria-expanded={expanded}
+              aria-controls={queueId}
+              onClick={() => setQueueOpen((open) => !open)}
+            >
+              Jobs
+            </button>
+          )}
+        </div>
+        {hasQueue && (
+          <ul id={queueId} className="tc-queue" aria-label="Jobs" hidden={!expanded}>
+            {queue.map((job) => {
+              const state = job.busy ? "Running" : job.tone === "error" ? "Failed" : "Done";
+              return (
+                <li className="tc-job" key={job.id}>
+                  <span className="tc-job-label">
+                    <span className={`tc-job-state ${job.tone === "error" ? "error" : ""}`}>{state}</span>
+                    {job.status && <span>{job.status}</span>}
+                  </span>
+                  {job.action && <ActionButton action={job.action} description={job.status || state} />}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </>
   );

@@ -1,8 +1,14 @@
 import type { KeyboardEvent, MouseEvent, ReactElement, ReactNode } from "react";
 
 export type CornerPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
-export type CornerTheme = "dark" | "light";
+export type CornerTheme = "dark" | "light" | "glass";
 export type CornerTone = "default" | "error";
+
+export interface CornerAction {
+  label: string;
+  /** Runs once on success. A thrown error or rejected Promise re-enables the button. */
+  onClick: () => void | Promise<void>;
+}
 
 /** Motion timing in ms. */
 export interface CornerTiming {
@@ -48,6 +54,8 @@ export interface ThinkingCornerProps {
   startedAt?: number | null;
   /** End time in ms. Leave it out while the run is going. */
   endedAt?: number | null;
+  /** Button shown for a settled controlled status. */
+  action?: CornerAction;
 }
 
 declare function ThinkingCorner(props: ThinkingCornerProps): ReactElement;
@@ -63,15 +71,16 @@ export interface CornerState {
   status: string;
   busy: boolean;
   tone: CornerTone;
+  action?: CornerAction;
 }
 
 export interface ThinkingCornerHandle extends CornerState {
   /** Show a line with the spinner running. */
   push(status: string): void;
   /** Stop the spinner, optionally with a final line. */
-  done(status?: string): void;
+  done(status?: string, action?: CornerAction): void;
   /** Stop the spinner with the error tone. */
-  fail(status?: string): void;
+  fail(status?: string, action?: CornerAction): void;
   /** Clear the line. */
   reset(): void;
   /** Spread onto <ThinkingCorner />. */
@@ -83,8 +92,8 @@ export declare function useThinkingCorner(initial?: string): ThinkingCornerHandl
 export interface CornerJob {
   id: number;
   update(status: string): void;
-  done(status?: string): void;
-  fail(status?: string): void;
+  done(status?: string, action?: CornerAction): void;
+  fail(status?: string, action?: CornerAction): void;
 }
 
 export interface CornerController {
@@ -94,8 +103,12 @@ export interface CornerController {
 
 export type ThinkingCornerProviderProps = Omit<
   ThinkingCornerProps,
-  "status" | "busy" | "tone" | "prefix" | "timer" | "startedAt" | "endedAt"
-> & { children?: ReactNode };
+  "status" | "busy" | "tone" | "prefix" | "timer" | "startedAt" | "endedAt" | "action"
+> & {
+  children?: ReactNode;
+  /** Show running jobs and jobs that ended today in this mounted provider. */
+  showQueue?: boolean;
+};
 
 export declare function ThinkingCornerProvider(props: ThinkingCornerProviderProps): ReactElement;
 
