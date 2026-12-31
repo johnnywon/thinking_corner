@@ -10,6 +10,8 @@ in progress, and the elapsed time counts up.
 
 [Live demo](https://johnnywon.github.io/thinking_corner/) · React 18 or later · No other dependencies · MIT
 
+The [live agent example](examples/live-agent/) runs two tools through a Cloudflare Worker and streams their progress to the corner.
+
 ## Install
 
 Copy the source into your project with the shadcn CLI:

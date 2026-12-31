@@ -52,6 +52,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/build-registry.mjs && vite build",
+    "build:agent": "vite build examples/live-agent",
     "build:lib": "vite build --config vite.lib.config.js",
     "preview": "vite preview",
     "test": "node --test",
